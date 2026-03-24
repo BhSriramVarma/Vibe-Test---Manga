@@ -1,6 +1,5 @@
-import { GoogleGenAI, Type, GenerateContentResponse } from "@google/genai";
-
-const ai = new GoogleGenAI({ apiKey: process.env.NEXT_PUBLIC_GEMINI_API_KEY! });
+const GEMINI_API_KEY = process.env.NEXT_PUBLIC_GEMINI_API_KEY;
+const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
 export interface Panel {
   panel_number: number;
@@ -15,9 +14,33 @@ export interface Storyboard {
   panels: Panel[];
 }
 
+function getApiKey(): string {
+  if (!GEMINI_API_KEY) {
+    throw new Error("NEXT_PUBLIC_GEMINI_API_KEY is not set");
+  }
+  return GEMINI_API_KEY;
+}
+
+async function geminiGenerateContent(model: string, body: Record<string, unknown>) {
+  const apiKey = getApiKey();
+  const response = await fetch(`${GEMINI_API_BASE}/${model}:generateContent?key=${apiKey}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`Gemini request failed (${response.status}): ${errorText}`);
+  }
+
+  return response.json();
+}
+
 export async function generateStoryboard(storyText: string): Promise<Storyboard> {
-  const response = await ai.models.generateContent({
-    model: "gemini-3.1-pro-preview",
+  const response = await geminiGenerateContent("gemini-2.5-pro", {
     contents: `You are an expert Manga Storyboard Artist. Transform the following story into a 4-6 panel manga layout.
     
     Story: ${storyText}
@@ -25,21 +48,21 @@ export async function generateStoryboard(storyText: string): Promise<Storyboard>
     Art Style: Modern High-Quality Manga (clean line art, screentones, dynamic ink strokes).
     
     Output strictly in JSON format.`,
-    config: {
+    generationConfig: {
       responseMimeType: "application/json",
       responseSchema: {
-        type: Type.OBJECT,
+        type: "OBJECT",
         properties: {
-          story_summary: { type: Type.STRING },
+          story_summary: { type: "STRING" },
           panels: {
-            type: Type.ARRAY,
+            type: "ARRAY",
             items: {
-              type: Type.OBJECT,
+              type: "OBJECT",
               properties: {
-                panel_number: { type: Type.INTEGER },
-                description: { type: Type.STRING },
-                dialogue: { type: Type.STRING },
-                image_prompt: { type: Type.STRING },
+                panel_number: { type: "INTEGER" },
+                description: { type: "STRING" },
+                dialogue: { type: "STRING" },
+                image_prompt: { type: "STRING" },
               },
               required: ["panel_number", "description", "dialogue", "image_prompt"],
             },
@@ -50,12 +73,12 @@ export async function generateStoryboard(storyText: string): Promise<Storyboard>
     },
   });
 
-  return JSON.parse(response.text || "{}");
+  const text = response?.candidates?.[0]?.content?.parts?.[0]?.text;
+  return JSON.parse(text || "{}");
 }
 
 export async function generatePanelImage(prompt: string): Promise<string> {
-  const response = await ai.models.generateContent({
-    model: "gemini-2.5-flash-image",
+  const response = await geminiGenerateContent("gemini-2.5-flash-image", {
     contents: {
       parts: [
         {
@@ -63,14 +86,14 @@ export async function generatePanelImage(prompt: string): Promise<string> {
         },
       ],
     },
-    config: {
+    generationConfig: {
       imageConfig: {
         aspectRatio: "1:1",
       },
     },
   });
 
-  for (const part of response.candidates?.[0]?.content?.parts || []) {
+  for (const part of response?.candidates?.[0]?.content?.parts || []) {
     if (part.inlineData) {
       return `data:image/png;base64,${part.inlineData.data}`;
     }
